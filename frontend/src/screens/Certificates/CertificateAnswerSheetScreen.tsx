@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Header } from "../../components/layout/Header";
 import { Card } from "../../components/common/Card";
@@ -25,6 +25,7 @@ export function CertificateAnswerSheetScreen() {
   const [openAnswers, setOpenAnswers] = useState<Record<string, { a?: string; b?: string }>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Redirect back to code entry if this screen is opened directly (refresh,
   // bookmark, back-navigation) without the answer sheet carried in state —
@@ -49,6 +50,20 @@ export function CertificateAnswerSheetScreen() {
     [test, mcqAnswers, matchingAnswers, openAnswers]
   );
   const allAnswered = answeredCount === test.questions.length;
+
+  // Scrolls to the first unanswered question instead of submitting when
+  // incomplete — a silently-disabled button with no indication of which
+  // question(s) are missing is easy to lose track of on a long answer sheet.
+  const handleSubmitClick = () => {
+    if (!allAnswered) {
+      const firstUnanswered = test.questions.find((q) => !isAnswered(q));
+      if (firstUnanswered) {
+        questionRefs.current[firstUnanswered.id]?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+    handleSubmit();
+  };
 
   const handleSubmit = async () => {
     if (submitting || !allAnswered) return;
@@ -83,7 +98,13 @@ export function CertificateAnswerSheetScreen() {
         </div>
 
         {test.questions.map((q) => (
-          <Card key={q.id} className="space-y-3">
+          <div
+            key={q.id}
+            ref={(el) => {
+              questionRefs.current[q.id] = el;
+            }}
+          >
+          <Card className="space-y-3">
             <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
               {uz.certificateTest.question} {q.order}
             </p>
@@ -155,12 +176,17 @@ export function CertificateAnswerSheetScreen() {
               </div>
             )}
           </Card>
+          </div>
         ))}
 
         {error && <p className="text-sm text-red-500">{error}</p>}
 
-        <Button disabled={submitting || !allAnswered} onClick={handleSubmit} className="w-full">
-          {submitting ? uz.certificateTest.submitting : uz.certificateTest.submit}
+        <Button disabled={submitting} onClick={handleSubmitClick} className="w-full">
+          {submitting
+            ? uz.certificateTest.submitting
+            : allAnswered
+              ? uz.certificateTest.submit
+              : `Yana ${test.questions.length - answeredCount} ta savol qoldi`}
         </Button>
       </div>
     </div>

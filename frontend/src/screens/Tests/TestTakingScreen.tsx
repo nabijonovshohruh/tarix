@@ -72,6 +72,8 @@ export function TestTakingScreen() {
   const selected = question ? answers[question.id] : undefined;
   const questionFeedback = question ? feedback[question.id] : undefined;
   const isLast = index === questions.length - 1;
+  const unansweredCount = questions.length - Object.keys(answers).length;
+  const firstUnansweredIndex = questions.findIndex((q) => answers[q.id] === undefined);
 
   const selectOption = async (option: CorrectOption) => {
     if (!question || feedback[question.id]) return;
@@ -83,6 +85,18 @@ export function TestTakingScreen() {
       // Instant feedback is a bonus, not required to proceed — leave the
       // recorded answer in place even if the check call fails.
     }
+  };
+
+  // Jumps to the first unanswered question instead of submitting when the
+  // test isn't complete — a silently-disabled button gives no clue why it
+  // won't work, which is especially painful on a long test (e.g. 450
+  // questions) where one missed question is easy to lose track of.
+  const handleFinishClick = () => {
+    if (firstUnansweredIndex !== -1) {
+      setIndex(firstUnansweredIndex);
+      return;
+    }
+    handleFinish();
   };
 
   const handleFinish = async () => {
@@ -143,6 +157,11 @@ export function TestTakingScreen() {
         )}
 
         {submitError && <p className="text-sm text-red-500">{submitError}</p>}
+        {isLast && unansweredCount > 0 && (
+          <p className="text-sm text-amber-600 dark:text-amber-400">
+            Hali {unansweredCount} ta savolga javob berilmagan. Davom etish uchun pastdagi tugmani bosing.
+          </p>
+        )}
 
         <div className="flex gap-3">
           <Button
@@ -154,12 +173,8 @@ export function TestTakingScreen() {
             {uz.tests.previous}
           </Button>
           {isLast ? (
-            <Button
-              disabled={submitting || Object.keys(answers).length !== questions.length}
-              onClick={handleFinish}
-              className="flex-1"
-            >
-              {uz.tests.finish}
+            <Button disabled={submitting} onClick={handleFinishClick} className="flex-1">
+              {unansweredCount > 0 ? "Javobsiz savolga o'tish" : uz.tests.finish}
             </Button>
           ) : (
             <Button onClick={() => setIndex((i) => Math.min(questions.length - 1, i + 1))} className="flex-1">

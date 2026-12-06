@@ -128,10 +128,25 @@ export function ExamTakingScreen() {
   const question = questions[index];
   const selected = question ? answers[question.id] : undefined;
   const isLast = index === questions.length - 1;
+  const unansweredCount = questions.length - Object.keys(answers).length;
+  const firstUnansweredIndex = questions.findIndex((q) => answers[q.id] === undefined);
 
   const selectOption = (option: CorrectOption) => {
     if (!question) return;
     setAnswers((prev) => ({ ...prev, [question.id]: option }));
+  };
+
+  // Jumps to the first unanswered question instead of submitting when the
+  // exam isn't complete — a silently-disabled button gives no clue why it
+  // won't work, which is especially painful on a long exam where one missed
+  // question is easy to lose track of. The timer's auto-submit (above) is
+  // unaffected — it calls handleFinish directly, bypassing this entirely.
+  const handleFinishClick = () => {
+    if (firstUnansweredIndex !== -1) {
+      setIndex(firstUnansweredIndex);
+      return;
+    }
+    handleFinish();
   };
 
   const timerLabel =
@@ -173,6 +188,11 @@ export function ExamTakingScreen() {
         )}
 
         {submitError && <p className="text-sm text-red-500">{submitError}</p>}
+        {isLast && unansweredCount > 0 && (
+          <p className="text-sm text-amber-600 dark:text-amber-400">
+            Hali {unansweredCount} ta savolga javob berilmagan. Davom etish uchun pastdagi tugmani bosing.
+          </p>
+        )}
 
         <div className="flex gap-3">
           <Button
@@ -184,12 +204,8 @@ export function ExamTakingScreen() {
             {uz.tests.previous}
           </Button>
           {isLast ? (
-            <Button
-              disabled={submitting || Object.keys(answers).length !== questions.length}
-              onClick={handleFinish}
-              className="flex-1"
-            >
-              {uz.tests.finish}
+            <Button disabled={submitting} onClick={handleFinishClick} className="flex-1">
+              {unansweredCount > 0 ? "Javobsiz savolga o'tish" : uz.tests.finish}
             </Button>
           ) : (
             <Button onClick={() => setIndex((i) => Math.min(questions.length - 1, i + 1))} className="flex-1">
