@@ -9,12 +9,47 @@ import { uz } from "../../i18n/uz";
 import { checkAnswer, getTest, submitTest } from "../../api/tests";
 import { ApiError } from "../../api/client";
 import { CorrectOption, Test } from "../../api/types";
+import { useAuth } from "../../context/AuthContext";
 
 const optionKeys: CorrectOption[] = ["A", "B", "C", "D"];
 
 interface AnswerFeedback {
   isCorrect: boolean;
   correctAnswer: CorrectOption;
+}
+
+// Resume support is purely client-side (localStorage), not a backend table —
+// it only needs to survive the same device/browser being reopened, and
+// keeping it off the server avoids yet another write path on every answer
+// click. Keyed by student so a shared device can't bleed one account's
+// progress into another's.
+function progressKey(studentId: string, testId: string) {
+  return `testProgress:${studentId}:${testId}`;
+}
+
+function loadSavedAnswers(studentId: string, testId: string): Record<string, CorrectOption> | null {
+  try {
+    const raw = localStorage.getItem(progressKey(studentId, testId));
+    return raw ? (JSON.parse(raw) as Record<string, CorrectOption>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveProgress(studentId: string, testId: string, answers: Record<string, CorrectOption>) {
+  try {
+    localStorage.setItem(progressKey(studentId, testId), JSON.stringify(answers));
+  } catch {
+    // Storage full/unavailable (e.g. private mode) — resume is a nice-to-have, not required to take the test.
+  }
+}
+
+function clearProgress(studentId: string, testId: string) {
+  try {
+    localStorage.removeItem(progressKey(studentId, testId));
+  } catch {
+    // ignore
+  }
 }
 
 function optionClasses(key: CorrectOption, selected: CorrectOption | undefined, feedback: AnswerFeedback | undefined) {
@@ -35,6 +70,7 @@ function optionClasses(key: CorrectOption, selected: CorrectOption | undefined, 
 export function TestTakingScreen() {
   const { testId } = useParams<{ testId: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [test, setTest] = useState<Test | null>(null);
   const [locked, setLocked] = useState(false);
   const [index, setIndex] = useState(0);
@@ -42,6 +78,9 @@ export function TestTakingScreen() {
   const [feedback, setFeedback] = useState<Record<string, AnswerFeedback>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Non-null while waiting for the student to pick "start over" vs "resume"
+  // for a previously-saved in-progress attempt found in localStorage.
+  const [resumePrompt, setResumePrompt] = useState<Record<string, CorrectOption> | null>(null);
 
   useEffect(() => {
     if (!testId) return;
@@ -56,6 +95,17 @@ export function TestTakingScreen() {
       });
   }, [testId]);
 
+  useEffect(() => {
+    if (!test || !user) return;
+    const saved = loadSavedAnswers(user.id, test.id);
+    if (!saved) return;
+    const stillValid = Object.fromEntries(
+      Object.entries(saved).filter(([qId]) => (test.questions ?? []).some((q) => q.id === qId))
+    );
+    if (Object.keys(stillValid).length > 0) setResumePrompt(stillValid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [test?.id, user?.id]);
+
   if (locked) {
     return (
       <div>
@@ -68,6 +118,41 @@ export function TestTakingScreen() {
   if (!test) return <Spinner />;
 
   const questions = test.questions ?? [];
+
+  if (resumePrompt) {
+    const resume = () => {
+      setAnswers(resumePrompt);
+      const firstUnanswered = questions.findIndex((q) => resumePrompt[q.id] === undefined);
+      setIndex(firstUnanswered === -1 ? Math.max(0, questions.length - 1) : firstUnanswered);
+      setResumePrompt(null);
+    };
+    const startOver = () => {
+      if (user) clearProgress(user.id, test.id);
+      setResumePrompt(null);
+    };
+    return (
+      <div>
+        <Header title={test.title} showBack />
+        <div className="space-y-4 p-4">
+          <Card className="space-y-4 text-center">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Siz bu testni avval boshlab, oxiriga yetkazmagansiz. Qolgan joyidan davom ettirasizmi yoki boshidan
+              boshlaymizmi?
+            </p>
+            <div className="flex gap-3">
+              <Button variant="secondary" onClick={startOver} className="flex-1">
+                Boshidan boshlash
+              </Button>
+              <Button onClick={resume} className="flex-1">
+                Davom ettirish
+              </Button>
+            </div>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
   const question = questions[index];
   const selected = question ? answers[question.id] : undefined;
   const questionFeedback = question ? feedback[question.id] : undefined;
@@ -77,7 +162,9 @@ export function TestTakingScreen() {
 
   const selectOption = async (option: CorrectOption) => {
     if (!question || feedback[question.id]) return;
-    setAnswers((prev) => ({ ...prev, [question.id]: option }));
+    const updatedAnswers = { ...answers, [question.id]: option };
+    setAnswers(updatedAnswers);
+    if (user) saveProgress(user.id, test.id, updatedAnswers);
     try {
       const result = await checkAnswer(question.id, option);
       setFeedback((prev) => ({ ...prev, [question.id]: result }));
@@ -109,6 +196,7 @@ export function TestTakingScreen() {
         selectedOption,
       }));
       const { result, grade } = await submitTest(testId, payload);
+      if (user) clearProgress(user.id, testId);
       navigate(`/tests/${testId}/result/${result.id}`, { state: { grade, testTitle: test.title } });
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : uz.common.error);
